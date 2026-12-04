@@ -282,16 +282,28 @@ Ret ProjectActionsController::openProject(const muse::io::path_t& givenPath, con
         s_dwoSwapPending = true;
 
         async::Async::call(this, [this, actualPath, displayNameOverride]() {
-            if (playbackController()->isPlaying()) {
-                playbackController()->reset();
-            }
+            //! exactly what closeOpenedProject() does, without the question. `closing` must hold the open
+            //! project until every listener of the switch has run: GlobalContext::setCurrentProject() drops
+            //! its own reference before it notifies, and the playback controller then reconnected to a
+            //! destroyed score (crash measured on build 5, both dumps)
+            m_isProjectClosing = true;
+            DEFER {
+                m_isProjectClosing = false;
+            };
 
-            interactive()->closeAllDialogsSync();
-            globalContext()->setCurrentProject(nullptr);
+            INotationProjectPtr closing = currentNotationProject();
+            if (closing) {
+                if (playbackController()->isPlaying()) {
+                    playbackController()->reset();
+                }
 
-            Ret homeRet = openPageIfNeed(HOME_PAGE_URI);
-            if (!homeRet) {
-                LOGE() << homeRet.toString();
+                interactive()->closeAllDialogsSync();
+                globalContext()->setCurrentProject(nullptr);
+
+                Ret homeRet = openPageIfNeed(HOME_PAGE_URI);
+                if (!homeRet) {
+                    LOGE() << homeRet.toString();
+                }
             }
 
             QTimer::singleShot(DWO_SWAP_DELAY_MS, [this, actualPath, displayNameOverride]() {
