@@ -263,7 +263,39 @@ Ret ProjectActionsController::openProject(const muse::io::path_t& givenPath, con
     }
 
     //! Step 4. Check, if a any project is already open in the current window,
-    //! then create a new instance
+    //! then REPLACE it in this window instead of opening a new window (Digital Worlds Orchestra patch).
+    //! The new project is loaded first, so a file that fails to load leaves the open project alone.
+    //! The open project is then discarded WITHOUT asking and WITHOUT saving. Clearing the current
+    //! project drops its autosave file and its session entry, so nothing is offered for recovery.
+    //! Cloud projects keep the upstream behaviour below (a new window).
+    const bool isCloudTarget = configuration()->isCloudProject(actualPath) && !configuration()->isLegacyCloudProject(actualPath);
+    if (globalContext()->currentProject() && !isCloudTarget) {
+        if (m_isProjectClosing || m_isProjectSaving || m_isProjectUploading) {
+            return make_ret(Ret::Code::Cancel);
+        }
+
+        RetVal<INotationProjectPtr> rv = loadProject(actualPath);
+        if (!rv.ret) {
+            return rv.ret;
+        }
+
+        if (playbackController()->isPlaying()) {
+            playbackController()->reset();
+        }
+
+        interactive()->closeAllDialogsSync();
+        globalContext()->setCurrentProject(nullptr);
+
+        if (!projectAutoSaver()->isAutosaveOfNewlyCreatedProject(actualPath)) {
+            recentFilesController()->prependRecentFile(makeRecentFile(rv.val));
+        }
+
+        globalContext()->setCurrentProject(rv.val);
+
+        return doFinishOpenProject();
+    }
+
+    //! Step 4b. (upstream) A cloud project while a project is open: create a new instance
     if (globalContext()->currentProject()) {
         QStringList args;
         args << actualPath.toQString();
