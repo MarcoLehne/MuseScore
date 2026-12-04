@@ -69,6 +69,7 @@ public:
     bool isHasWindowWithoutProject() const override;
     void activateWindowWithoutProject(const QStringList& args) override;
     bool openNewWindow(const QStringList& args) override;
+    bool dwoHandOverProject(const io::path_t& projectPath) override;
 
     // Settings
     bool isPreferencesAlreadyOpened() const override;

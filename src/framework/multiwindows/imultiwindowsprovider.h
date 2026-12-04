@@ -45,6 +45,10 @@ public:
     virtual void activateWindowWithoutProject(const QStringList& args = { }) = 0;
     virtual bool openNewWindow(const QStringList& args) = 0;
 
+    //! Digital Worlds Orchestra patch: hand a project to the main instance, which opens it in its window.
+    //! Returns true if an instance took it. Default: nobody takes it.
+    virtual bool dwoHandOverProject(const io::path_t& projectPath) { (void)projectPath; return false; }
+
     // Settings
     virtual bool isPreferencesAlreadyOpened() const = 0;
     virtual void activateWindowWithOpenedPreferences() const = 0;

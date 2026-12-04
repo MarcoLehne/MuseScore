@@ -264,48 +264,48 @@ Ret ProjectActionsController::openProject(const muse::io::path_t& givenPath, con
 
     //! Step 4. Check, if a any project is already open in the current window,
     //! then REPLACE it in this window instead of opening a new window (Digital Worlds Orchestra patch).
-    //! The new project is loaded first, so a file that fails to load leaves the open project alone.
-    //! The open project is then discarded WITHOUT asking and WITHOUT saving. Clearing the current
+    //! The open project is discarded WITHOUT asking and WITHOUT saving. Clearing the current
     //! project drops its autosave file and its session entry, so nothing is offered for recovery.
-    //! Cloud projects keep the upstream behaviour below (a new window).
-    const bool isCloudTarget = configuration()->isCloudProject(actualPath) && !configuration()->isLegacyCloudProject(actualPath);
-    if (globalContext()->currentProject() && !isCloudTarget) {
+    //! A local project is loaded first, so a file that fails to load leaves the open project alone.
+    //! A cloud project is downloaded and opened by Step 5, in this window.
+    if (globalContext()->currentProject()) {
         if (m_isProjectClosing || m_isProjectSaving || m_isProjectUploading) {
             return make_ret(Ret::Code::Cancel);
         }
 
-        RetVal<INotationProjectPtr> rv = loadProject(actualPath);
-        if (!rv.ret) {
-            return rv.ret;
+        auto discardOpenProject = [this]() {
+            if (playbackController()->isPlaying()) {
+                playbackController()->reset();
+            }
+
+            interactive()->closeAllDialogsSync();
+            globalContext()->setCurrentProject(nullptr);
+        };
+
+        const bool isCloudTarget = configuration()->isCloudProject(actualPath) && !configuration()->isLegacyCloudProject(actualPath);
+        if (!isCloudTarget) {
+            RetVal<INotationProjectPtr> rv = loadProject(actualPath);
+            if (!rv.ret) {
+                return rv.ret;
+            }
+
+            discardOpenProject();
+
+            if (!projectAutoSaver()->isAutosaveOfNewlyCreatedProject(actualPath)) {
+                recentFilesController()->prependRecentFile(makeRecentFile(rv.val));
+            }
+
+            globalContext()->setCurrentProject(rv.val);
+
+            return doFinishOpenProject();
         }
 
-        if (playbackController()->isPlaying()) {
-            playbackController()->reset();
+        discardOpenProject();
+
+        Ret homeRet = openPageIfNeed(HOME_PAGE_URI);
+        if (!homeRet) {
+            LOGE() << homeRet.toString();
         }
-
-        interactive()->closeAllDialogsSync();
-        globalContext()->setCurrentProject(nullptr);
-
-        if (!projectAutoSaver()->isAutosaveOfNewlyCreatedProject(actualPath)) {
-            recentFilesController()->prependRecentFile(makeRecentFile(rv.val));
-        }
-
-        globalContext()->setCurrentProject(rv.val);
-
-        return doFinishOpenProject();
-    }
-
-    //! Step 4b. (upstream) A cloud project while a project is open: create a new instance
-    if (globalContext()->currentProject()) {
-        QStringList args;
-        args << actualPath.toQString();
-
-        if (!displayNameOverride.isEmpty()) {
-            args << "--score-display-name-override" << displayNameOverride;
-        }
-
-        multiwindowsProvider()->openNewWindow(args);
-        return make_ret(Ret::Code::Ok);
     }
 
     //! Step 5. If it's a cloud project, download the latest version

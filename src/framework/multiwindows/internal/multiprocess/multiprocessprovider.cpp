@@ -25,9 +25,11 @@
 #include <QCoreApplication>
 #include <QTimer>
 #include <QEventLoop>
+#include <QUrl>
 
 #include "types/uri.h"
 #include "settings.h"
+#include "async/async.h"
 #include "log.h"
 
 using namespace muse;
@@ -54,6 +56,7 @@ static const QString METHOD_QUIT_WITH_RESTART_LAST_INSTANCE("METHOD_QUIT_WITH_RE
 static const QString METHOD_QUIT_WITH_RUNING_INSTALLATION("METHOD_QUIT_WITH_RUNING_INSTALLATION");
 static const QString METHOD_INSTANCE_CLOSED("INSTANCE_CLOSED");
 static const QString METHOD_RESOURCE_CHANGED("RESOURCE_CHANGED");
+static const QString METHOD_DWO_HAND_OVER_PROJECT("DWO_HAND_OVER_PROJECT");
 
 MultiProcessProvider::~MultiProcessProvider()
 {
@@ -169,6 +172,20 @@ void MultiProcessProvider::onMsg(const Msg& msg)
         m_ipcChannel->response(METHOD_INSTANCE_CLOSED, { }, msg.srcID);
     } else if (msg.method == METHOD_RESOURCE_CHANGED) {
         resourceChanged().send(msg.args.at(0).toStdString());
+    }
+    // Digital Worlds Orchestra patch: a starting instance hands over its startup score.
+    // Only the main instance takes it: it answers first, then opens the score in its own window.
+    else if (msg.type == MsgType::Request && msg.method == METHOD_DWO_HAND_OVER_PROJECT) {
+        CHECK_ARGS_COUNT(1);
+        const bool takeIt = m_ipcChannel->isServer();
+        m_ipcChannel->response(METHOD_DWO_HAND_OVER_PROJECT, { QString::number(takeIt) }, msg.srcID);
+        if (takeIt) {
+            const QUrl url = io::path_t(msg.args.at(0)).toQUrl();
+            async::Async::call(this, [this, url]() {
+                mainWindow()->requestShowOnFront();
+                dispatcher()->dispatch("file-open", ActionData::make_arg1<QUrl>(url));
+            });
+        }
     }
 }
 
@@ -301,6 +318,25 @@ bool MultiProcessProvider::openNewWindow(const QStringList& args)
     }
 
     return ok;
+}
+
+bool MultiProcessProvider::dwoHandOverProject(const io::path_t& projectPath)
+{
+    if (!isInited()) {
+        return false;
+    }
+
+    bool taken = false;
+    m_ipcChannel->syncRequestToAll(METHOD_DWO_HAND_OVER_PROJECT, { projectPath.toQString() }, [&taken](const QStringList& args, const ID&) {
+        if (!args.empty() && args.at(0).toInt()) {
+            taken = true;
+            return true;
+        }
+        return false;
+    });
+
+    LOGI() << "[dwo] hand-over of " << projectPath.toQString() << (taken ? " taken" : " not taken");
+    return taken;
 }
 
 bool MultiProcessProvider::isPreferencesAlreadyOpened() const

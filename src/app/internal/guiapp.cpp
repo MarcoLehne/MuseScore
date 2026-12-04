@@ -5,6 +5,9 @@
 #include <QQuickWindow>
 #include <QQmlContext>
 #include <QTimer>
+#include <QFileInfo>
+
+#include <cstdlib>
 
 #include "modularity/imodulesetup.h"
 #include "modularity/ioc.h"
@@ -42,6 +45,11 @@ using namespace mu::app;
 using namespace mu::appshell;
 
 static int m_lastId = 0;
+
+#ifdef Q_OS_WIN
+// Digital Worlds Orchestra patch: lets the main instance come to the front after a hand-over (user32)
+extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow(unsigned long dwProcessId);
+#endif
 
 GuiApp::GuiApp(const CmdOptions& options, const modularity::ContextPtr& ctx)
     : muse::BaseApplication(ctx), m_options(options)
@@ -126,6 +134,24 @@ void GuiApp::setup()
     // Process all pending events (see IpcSocket::onReadyRead())
     // so that we can use windowCount() as early as possible
     muse::async::processMessages();
+
+    //! Digital Worlds Orchestra patch: an instance started with a local score (e.g. a double-click in
+    //! Explorer) while another instance runs hands the score to the main instance, which swaps it into
+    //! its window, and quits right here, before the heavy part of the startup.
+    //! If no instance takes the score, the startup goes on as usual.
+    if (multiwindowsProvider()->windowCount() > 1) {
+        const project::ProjectFile& dwoStartupFile = startupScenario()->startupScoreFile();
+        if (dwoStartupFile.isValid() && dwoStartupFile.url.isLocalFile()) {
+            const QString dwoPath = QFileInfo(dwoStartupFile.url.toLocalFile()).absoluteFilePath();
+#ifdef Q_OS_WIN
+            AllowSetForegroundWindow(static_cast<unsigned long>(-1)); // ASFW_ANY
+#endif
+            if (multiwindowsProvider()->dwoHandOverProject(muse::io::path_t(dwoPath))) {
+                LOGI() << "[dwo] handed the startup score to the main instance, quitting: " << dwoPath;
+                std::_Exit(0);
+            }
+        }
+    }
 
 #ifdef MUE_ENABLE_SPLASHSCREEN
     if (multiwindowsProvider()->windowCount() == 1) { // first
