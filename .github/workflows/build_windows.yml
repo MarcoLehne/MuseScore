@@ -231,6 +231,14 @@ jobs:
       with:
         name: ${{ env.UPLOAD_ARTIFACT_NAME }}
         path: build.artifacts\
+    - name: Upload MuseScore4.pdb (fork only, to read crash dumps)
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: MuseScore4_pdb_${{ env.BUILD_NUMBER }}
+        path: build.release/**/MuseScore4.pdb
+        if-no-files-found: warn
+        retention-days: 30
 
     - name: Prepare ccache files for saving
       id: prepare-save-ccache

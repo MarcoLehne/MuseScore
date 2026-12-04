@@ -62,9 +62,9 @@ static const QString OPEN_SCORE_URL_HOSTNAME("open-score");
 static constexpr int RETRY_SAVE_BTN_ID = int(IInteractive::Button::CustomButton);
 static constexpr int SAVE_AS_BTN_ID    = RETRY_SAVE_BTN_ID + 1;
 
-//! Digital Worlds Orchestra patch (Step 4 of openProject): a project replacing the open one is
-//! shown this long after the open one was closed (a direct switch crashes; ~0.5 s was measured safe)
-static constexpr int DWO_SWAP_DELAY_MS = 400;
+//! Digital Worlds Orchestra patch (Step 4 of openProject): a project replacing the open one is opened
+//! this long after the open one was closed (File > Close -> Home -> open ~0.5 s later was measured safe)
+static constexpr int DWO_SWAP_DELAY_MS = 500;
 static bool s_dwoSwapPending = false;
 
 void ProjectActionsController::init()
@@ -269,32 +269,19 @@ Ret ProjectActionsController::openProject(const muse::io::path_t& givenPath, con
 
     //! Step 4. Check, if a any project is already open in the current window,
     //! then REPLACE it in this window instead of opening a new window (Digital Worlds Orchestra patch).
-    //! The open project is discarded WITHOUT asking and WITHOUT saving. Switching the current project
-    //! directly while the score page shows it crashes, so this does what File > Close and opening from
-    //! Home do, in steps: load the new project now (a file that fails to load leaves the open project
-    //! alone); on the next event-loop turn close the open one like File > Close (its autosave file and
-    //! session entry are dropped, so nothing is offered for recovery) and go Home; show the new one
-    //! DWO_SWAP_DELAY_MS later. A cloud project goes through Step 5 then. A second open during the
-    //! swap is refused.
+    //! The open project is discarded WITHOUT asking and WITHOUT saving, the way File > Close and then
+    //! opening from Home do it, and two projects are never loaded at once (that crashes): on the next
+    //! event-loop turn the open project is closed like File > Close (its autosave file and session entry
+    //! are dropped, so nothing is offered for recovery) and Home is shown; DWO_SWAP_DELAY_MS later the
+    //! new project is opened by Steps 5/6, with nothing open. A second open during the swap is refused.
     if (globalContext()->currentProject() || s_dwoSwapPending) {
         if (s_dwoSwapPending || m_isProjectClosing || m_isProjectSaving || m_isProjectUploading) {
             return make_ret(Ret::Code::Cancel);
         }
 
-        const bool isCloudTarget = configuration()->isCloudProject(actualPath) && !configuration()->isLegacyCloudProject(actualPath);
-
-        INotationProjectPtr loaded;
-        if (!isCloudTarget) {
-            RetVal<INotationProjectPtr> rv = loadProject(actualPath);
-            if (!rv.ret) {
-                return rv.ret;
-            }
-            loaded = rv.val;
-        }
-
         s_dwoSwapPending = true;
 
-        async::Async::call(this, [this, actualPath, displayNameOverride, loaded]() {
+        async::Async::call(this, [this, actualPath, displayNameOverride]() {
             if (playbackController()->isPlaying()) {
                 playbackController()->reset();
             }
@@ -307,31 +294,17 @@ Ret ProjectActionsController::openProject(const muse::io::path_t& givenPath, con
                 LOGE() << homeRet.toString();
             }
 
-            QTimer::singleShot(DWO_SWAP_DELAY_MS, [this, actualPath, displayNameOverride, loaded]() {
+            QTimer::singleShot(DWO_SWAP_DELAY_MS, [this, actualPath, displayNameOverride]() {
                 s_dwoSwapPending = false;
 
                 if (globalContext()->currentProject()) {
-                    LOGW() << "[dwo] another project became current during the swap; not showing " << actualPath.toQString();
+                    LOGW() << "[dwo] another project became current during the swap; not opening " << actualPath.toQString();
                     return;
                 }
 
-                if (!loaded) {
-                    Ret cloudRet = openProject(actualPath, displayNameOverride);
-                    if (!cloudRet) {
-                        LOGE() << cloudRet.toString();
-                    }
-                    return;
-                }
-
-                if (!projectAutoSaver()->isAutosaveOfNewlyCreatedProject(actualPath)) {
-                    recentFilesController()->prependRecentFile(makeRecentFile(loaded));
-                }
-
-                globalContext()->setCurrentProject(loaded);
-
-                Ret finishRet = doFinishOpenProject();
-                if (!finishRet) {
-                    LOGE() << finishRet.toString();
+                Ret openRet = openProject(actualPath, displayNameOverride);
+                if (!openRet) {
+                    LOGE() << openRet.toString();
                 }
             });
         });
