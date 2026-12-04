@@ -264,47 +264,23 @@ Ret ProjectActionsController::openProject(const muse::io::path_t& givenPath, con
 
     //! Step 4. Check, if a any project is already open in the current window,
     //! then REPLACE it in this window instead of opening a new window (Digital Worlds Orchestra patch).
-    //! The open project is discarded WITHOUT asking and WITHOUT saving. Clearing the current
-    //! project drops its autosave file and its session entry, so nothing is offered for recovery.
-    //! A local project is loaded first, so a file that fails to load leaves the open project alone.
-    //! A cloud project is downloaded and opened by Step 5, in this window.
+    //! The open project is discarded WITHOUT asking and WITHOUT saving, the same way upstream's
+    //! "Revert to last saved" swaps a project: doOpenProject() loads the new one first (a file that
+    //! fails to load leaves the open project alone), then makes it current directly. ProjectAutoSaver
+    //! and SessionsManager drop the old project's autosave file and session entry on that change,
+    //! so nothing is offered for recovery. A cloud project is swapped in by Step 5 once downloaded.
     if (globalContext()->currentProject()) {
         if (m_isProjectClosing || m_isProjectSaving || m_isProjectUploading) {
             return make_ret(Ret::Code::Cancel);
         }
 
-        auto discardOpenProject = [this]() {
-            if (playbackController()->isPlaying()) {
-                playbackController()->reset();
-            }
-
-            interactive()->closeAllDialogsSync();
-            globalContext()->setCurrentProject(nullptr);
-        };
+        if (playbackController()->isPlaying()) {
+            playbackController()->reset();
+        }
 
         const bool isCloudTarget = configuration()->isCloudProject(actualPath) && !configuration()->isLegacyCloudProject(actualPath);
         if (!isCloudTarget) {
-            RetVal<INotationProjectPtr> rv = loadProject(actualPath);
-            if (!rv.ret) {
-                return rv.ret;
-            }
-
-            discardOpenProject();
-
-            if (!projectAutoSaver()->isAutosaveOfNewlyCreatedProject(actualPath)) {
-                recentFilesController()->prependRecentFile(makeRecentFile(rv.val));
-            }
-
-            globalContext()->setCurrentProject(rv.val);
-
-            return doFinishOpenProject();
-        }
-
-        discardOpenProject();
-
-        Ret homeRet = openPageIfNeed(HOME_PAGE_URI);
-        if (!homeRet) {
-            LOGE() << homeRet.toString();
+            return doOpenProject(actualPath);
         }
     }
 
